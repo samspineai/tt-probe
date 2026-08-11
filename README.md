@@ -60,6 +60,12 @@ ceiling ≈ 120 tok/s. Measured 46.3 → **~38% of roofline**, i.e. a ~2.6×
 kernel-level optimization headroom (some unavoidable: KV traffic, inter-chip
 communication).
 
+*Caveat: Console does not disclose which device config serves a model, and
+Qwen3-32B has four supported configs (t3k, p150x8, p300x2, galaxy). The 38%
+assumes p150x8; the same measurement is 68% on t3k, 77% on p300x2, and 17% on
+galaxy. Until the endpoint exposes its hardware, roofline efficiency through
+Console is an interval, not a number.*
+
 ## Usage
 
 ```bash
