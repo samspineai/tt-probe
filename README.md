@@ -1,0 +1,76 @@
+# tt-probe
+
+Benchmark and quality-eval harness for OpenAI-compatible Tenstorrent endpoints
+(TT Console, tt-inference-server, TT-Studio deployments).
+
+**Zero dependencies** — Python 3.9+ stdlib only. All runs are resumable: results
+append to `results/*.jsonl` one row at a time, and re-running skips completed work.
+
+## Why
+
+Tenstorrent hardware is served through a vLLM-based OpenAI-compatible stack. This
+tool answers, from the outside, the questions a developer evaluating that stack
+asks first:
+
+- **How fast is it really?** TTFT, decode tok/s (from server-reported usage, not
+  chunk counting), streaming granularity — per prompt length, with medians over repeats.
+- **Is the model quality intact?** Tenstorrent serving uses BFP8 quantization;
+  a GSM8K accuracy run gives a fast, comparable quality signal against published
+  reference numbers for the same model.
+- **What are the client-side gotchas?** The client encodes the ones we hit, so
+  your first script doesn't break mysteriously (see below).
+
+## Sample results — TT Console, 2026-08-11
+
+Medians of 3 runs, single stream, measured from a residential connection (so
+TTFT includes real network latency):
+
+| Model | TTFT | Decode |
+|---|---|---|
+| Qwen/Qwen3-32B | 0.42–0.73 s | 46.3 tok/s |
+| Qwen/Qwen3-VL-32B-Instruct | 0.65–0.76 s | 14.6 tok/s |
+
+GSM8K, Qwen3-32B, first 50 test problems, temperature 0, `/no_think`:
+**96% (48/50)** — at/above published reference levels for this model, i.e. no
+detectable quality loss from Tenstorrent's quantized serving. Both misses were
+classic GSM8K trap questions, not serving artifacts.
+
+Notable: the VL model decodes ~3× slower than the same-size text model across
+all prompt lengths.
+
+## Usage
+
+```bash
+export TT_API_KEY=sk-tt-...
+# optional: export TT_BASE_URL=https://console.tenstorrent.com/v1
+
+python3 probe.py models
+python3 probe.py bench --model Qwen/Qwen3-32B --repeats 3
+python3 probe.py gsm8k --model Qwen/Qwen3-32B --n 50
+python3 probe.py summary
+```
+
+## Endpoint gotchas this client handles (measured on TT Console, Aug 2026)
+
+1. **WAF blocks Python's default User-Agent** — `Python-urllib/3.x` gets an
+   opaque 403. Any real UA passes. The client always sets one.
+2. **Tight rate limits** — 429 after a handful of rapid requests. The client
+   retries with exponential backoff and honors `Retry-After`; the harness paces
+   requests between runs.
+3. **Reasoning-model output routing** — Qwen3's thinking goes to
+   `reasoning_content`; with a small `max_tokens` the visible `content` comes
+   back empty with `finish_reason: length`. The client surfaces both fields, and
+   the eval prompts use `/no_think`.
+4. **Initial stream buffering** — the first tokens can arrive coalesced into
+   large chunks; longer generations stream per-token. Decode rates are computed
+   from server-reported `usage` (via `stream_options.include_usage`), not chunk
+   counts.
+
+## Layout
+
+- `probe.py` — CLI
+- `ttprobe/client.py` — minimal client (retries, streaming, reasoning fields)
+- `ttprobe/bench.py` — latency/throughput/granularity benchmark
+- `ttprobe/gsm8k.py` — GSM8K accuracy eval (fetches test split via the HF
+  datasets-server API; cached locally)
+- `results/` — JSONL rows + caches (gitignored except summaries you choose to commit)
