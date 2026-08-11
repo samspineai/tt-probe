@@ -48,7 +48,15 @@ python3 probe.py models
 python3 probe.py bench --model Qwen/Qwen3-32B --repeats 3
 python3 probe.py gsm8k --model Qwen/Qwen3-32B --n 50
 python3 probe.py summary
+
+# no API key needed: check if any HF model is supported on TT hardware
+python3 probe.py compat --model Qwen/Qwen3-14B
 ```
+
+`compat` answers "will this Hugging Face model run on Tenstorrent?" from
+tt-inference-server's live model-support matrix: **SUPPORTED** (exact match, with
+device configs), **LIKELY** (same architecture as a supported model), or
+**UNKNOWN** (expect real bring-up work — bounty territory).
 
 ## Endpoint gotchas this client handles (measured on TT Console, Aug 2026)
 
@@ -71,6 +79,7 @@ python3 probe.py summary
 - `probe.py` — CLI
 - `ttprobe/client.py` — minimal client (retries, streaming, reasoning fields)
 - `ttprobe/bench.py` — latency/throughput/granularity benchmark
+- `ttprobe/compat.py` — HF model → TT compatibility verdict (live support matrix + HF config)
 - `ttprobe/gsm8k.py` — GSM8K accuracy eval (fetches test split via the HF
   datasets-server API; cached locally)
 - `results/` — JSONL rows + caches (gitignored except summaries you choose to commit)

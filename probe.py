@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ttprobe.client import TTClient
-from ttprobe import bench, gsm8k
+from ttprobe import bench, gsm8k, compat
 
 RESULTS = Path(__file__).parent / "results"
 
@@ -34,15 +34,21 @@ def get_client(model):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["bench", "gsm8k", "summary", "models"])
+    ap.add_argument("cmd", choices=["bench", "gsm8k", "summary", "models", "compat"])
     ap.add_argument("--model", default="Qwen/Qwen3-32B")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--n", type=int, default=50)
+    ap.add_argument("--refresh", action="store_true",
+                    help="compat: re-fetch the support matrix from GitHub")
     args = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     slug = args.model.replace("/", "_")
 
-    if args.cmd == "models":
+    if args.cmd == "compat":
+        matrix = compat.fetch_matrix(RESULTS / "support_matrix.json", refresh=args.refresh)
+        print(json.dumps(compat.check(args.model, matrix), indent=2))
+
+    elif args.cmd == "models":
         print(json.dumps(get_client(args.model).models(), indent=2))
 
     elif args.cmd == "bench":
