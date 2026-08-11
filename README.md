@@ -66,6 +66,39 @@ assumes p150x8; the same measurement is 68% on t3k, 77% on p300x2, and 17% on
 galaxy. Until the endpoint exposes its hardware, roofline efficiency through
 Console is an interval, not a number.*
 
+## Head-to-head: TT Console vs a self-hosted RTX Pro 6000 (2026-08-11)
+
+Same model class (Qwen3-32B, 8-bit weights: TT BFP8 vs NVIDIA FP8), same client
+(tt-probe), same prompts and metrics. NVIDIA side: one RTX Pro 6000 Blackwell
+Max-Q (96 GB GDDR7, ~1,792 GB/s, 300 W), vLLM 0.25.1, DeepGEMM disabled
+(no CUDA toolkit on host — CUTLASS FP8 fallback). TT side: Console cloud
+endpoint (hardware config undisclosed; p150x8 assumed for roofline).
+
+| Metric | TT Console | RTX Pro 6000 ×1 |
+|---|---|---|
+| Single-stream decode | **46.3 tok/s** | 39.6–40.5 tok/s |
+| TTFT | 0.42–0.73 s (internet) | 0.09 s (LAN) — not comparable |
+| Aggregate @ 4 streams | 180 tok/s | 156 tok/s |
+| Aggregate @ 32 streams | unmeasurable (rate limiter) | **1,153 tok/s** (per-stream still 36.9) |
+| GSM8K (n=50, temp 0) | 96% | 98% |
+| Roofline efficiency | 38% *(17–77% — hardware undisclosed)* | **76%** (known denominator) |
+
+Reading:
+
+- **TT wins single-stream latency-critical decode** (46 vs 40 tok/s) — its
+  assumed 2.3× aggregate-bandwidth advantage overcomes a ~2× software-efficiency
+  deficit, but only barely.
+- **NVIDIA wins throughput and efficiency decisively**: one GPU sustained
+  1,153 tok/s at 32 streams with per-stream decode nearly unchanged; vLLM ran
+  at ~76% of its bandwidth roofline vs TT's ~38% (if p150x8).
+- **Quality is equivalent** (96% vs 98% GSM8K, both misses = trap questions;
+  n=50, not significant).
+- Fairness caveats, both directions: TT is a managed multi-tenant(?) cloud
+  endpoint we can't tune, its rate limiter hides the hardware's real batch
+  ceiling, and its device config is undisclosed; the NVIDIA number is slightly
+  below its own best (DeepGEMM off), and TTFT comparison is meaningless across
+  internet vs LAN.
+
 ## Usage
 
 ```bash
