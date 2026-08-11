@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ttprobe.client import TTClient
-from ttprobe import bench, gsm8k, compat
+from ttprobe import bench, gsm8k, compat, concurrency
 
 RESULTS = Path(__file__).parent / "results"
 
@@ -34,17 +34,47 @@ def get_client(model):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["bench", "gsm8k", "summary", "models", "compat"])
+    ap.add_argument("cmd", choices=["bench", "gsm8k", "summary", "models", "compat",
+                                    "concurrency", "roofline"])
     ap.add_argument("--model", default="Qwen/Qwen3-32B")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--refresh", action="store_true",
                     help="compat: re-fetch the support matrix from GitHub")
+    ap.add_argument("--levels", default="1,2,4,8,16",
+                    help="concurrency: comma-separated stream counts")
+    ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument("--device", default="p150x8", help="roofline: TT device config")
+    ap.add_argument("--params-b", type=float, default=None,
+                    help="roofline: model size in billions (default: parse from name)")
+    ap.add_argument("--measured", type=float, default=None,
+                    help="roofline: measured single-stream decode tok/s")
     args = ap.parse_args()
     RESULTS.mkdir(exist_ok=True)
     slug = args.model.replace("/", "_")
 
-    if args.cmd == "compat":
+    if args.cmd == "roofline":
+        params_b = args.params_b
+        if params_b is None:
+            import re
+            m = re.search(r"(\d+(?:\.\d+)?)[bB]", args.model)
+            if not m:
+                sys.exit("Can't parse size from model name; pass --params-b")
+            params_b = float(m.group(1))
+        print(json.dumps(concurrency.roofline(params_b, args.device, args.measured), indent=2))
+
+    elif args.cmd == "concurrency":
+        client = get_client(args.model)
+        out = RESULTS / f"concurrency_{slug}.jsonl"
+        levels = [int(x) for x in args.levels.split(",")]
+        for row in concurrency.run_sweep(client, out, levels=levels, max_tokens=args.max_tokens):
+            print(f"[conc] c={row['concurrency']}: ok={row['ok']}/{row['concurrency']} "
+                  f"aggregate={row['aggregate_tok_s']} tok/s "
+                  f"per-stream={row['per_stream_decode_med']} tok/s "
+                  f"ttft med/max={row['ttft_med_s']}/{row['ttft_max_s']}s "
+                  f"retries={row['retries']}", flush=True)
+
+    elif args.cmd == "compat":
         matrix = compat.fetch_matrix(RESULTS / "support_matrix.json", refresh=args.refresh)
         print(json.dumps(compat.check(args.model, matrix), indent=2))
 

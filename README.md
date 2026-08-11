@@ -38,6 +38,28 @@ classic GSM8K trap questions, not serving artifacts.
 Notable: the VL model decodes ~3× slower than the same-size text model across
 all prompt lengths.
 
+**Concurrency scaling** (Qwen3-32B, 256-token generations, one request per stream):
+
+| Streams | Aggregate | Per-stream decode | TTFT med/max | Retries (429s) |
+|---|---|---|---|---|
+| 1 | 40 tok/s | 45.9 tok/s | 0.8 s | 0 |
+| 2 | 84 tok/s | 45.6 tok/s | 0.5 s | 0 |
+| 4 | **180 tok/s** | 50.5 tok/s | 0.6 s | 0 |
+| 8 | 22 tok/s | 49.5 tok/s | 28 / 88 s | 18 |
+| 16 | 26 tok/s | 50.1 tok/s | 94 / 154 s | 31 |
+
+Reading: batching is free through 4 streams — aggregate scales linearly with
+zero per-stream penalty, so the hardware is far from saturated at this batch
+size. At 8+ streams the Console **rate limiter** (429s + client backoff), not
+the hardware, collapses throughput; the true batch ceiling is not observable
+through the public endpoint.
+
+**Roofline** (`probe.py roofline`): 32B params in BFP8 ≈ 34 GB of weights;
+p150x8 aggregate bandwidth 4,096 GB/s → theoretical single-stream decode
+ceiling ≈ 120 tok/s. Measured 46.3 → **~38% of roofline**, i.e. a ~2.6×
+kernel-level optimization headroom (some unavoidable: KV traffic, inter-chip
+communication).
+
 ## Usage
 
 ```bash

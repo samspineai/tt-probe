@@ -23,6 +23,7 @@ class TTClient:
         self.model = model
         self.max_retries = max_retries
         self.timeout = timeout
+        self.retry_count = 0  # cumulative 429/5xx retries, for rate-limit visibility
 
     def _request(self, path, body):
         req = urllib.request.Request(
@@ -41,6 +42,7 @@ class TTClient:
             except urllib.error.HTTPError as e:
                 last_err = e
                 if e.code in (429, 500, 502, 503, 504):
+                    self.retry_count += 1
                     retry_after = e.headers.get("Retry-After")
                     delay = float(retry_after) if retry_after else min(60, 2 ** attempt + random.random())
                     time.sleep(delay)
