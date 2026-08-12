@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ttprobe.client import TTClient
-from ttprobe import bench, gsm8k, compat, concurrency
+from ttprobe import bench, gsm8k, compat, concurrency, profile as bbprofile
 
 RESULTS = Path(__file__).parent / "results"
 
@@ -35,7 +35,7 @@ def get_client(model):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["bench", "gsm8k", "summary", "models", "compat",
-                                    "concurrency", "roofline"])
+                                    "concurrency", "roofline", "profile"])
     ap.add_argument("--model", default="Qwen/Qwen3-32B")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--n", type=int, default=50)
@@ -53,7 +53,15 @@ def main():
     RESULTS.mkdir(exist_ok=True)
     slug = args.model.replace("/", "_")
 
-    if args.cmd == "roofline":
+    if args.cmd == "profile":
+        client = get_client(args.model)
+        out = RESULTS / f"profile_{slug}.jsonl"
+        for row in bbprofile.prefill_curve(client, out):
+            print(f"[profile] {json.dumps(row)}", flush=True)
+        for row in bbprofile.decode_curve(client, out):
+            print(f"[profile] {json.dumps(row)}", flush=True)
+
+    elif args.cmd == "roofline":
         params_b = args.params_b
         if params_b is None:
             import re
