@@ -14,16 +14,18 @@ asks first:
 
 - **How fast is it really?** TTFT, decode tok/s (from server-reported usage, not
   chunk counting), streaming granularity — per prompt length, with medians over repeats.
-- **Is the model quality intact?** Tenstorrent serving uses BFP8 quantization;
-  a GSM8K accuracy run gives a fast, comparable quality signal against published
-  reference numbers for the same model.
+- **Is the model quality intact?** Tenstorrent serving uses BFP8 quantization
+  (our understanding; the endpoint does not report it). A GSM8K accuracy run
+  gives a fast quality signal. A small run cannot show a small loss.
 - **What are the client-side gotchas?** The client encodes the ones we hit, so
   your first script doesn't break mysteriously (see below).
 
 ## Sample results — TT Console, 2026-08-11
 
 Medians of 3 runs, single stream, measured from a residential connection (so
-TTFT includes real network latency):
+TTFT includes real network latency). Raw result rows are not published in this
+repository (`results/` is gitignored), so the numbers below cannot be checked
+against a file here.
 
 | Model | TTFT | Decode |
 |---|---|---|
@@ -31,9 +33,13 @@ TTFT includes real network latency):
 | Qwen/Qwen3-VL-32B-Instruct | 0.65–0.76 s | 14.6 tok/s |
 
 GSM8K, Qwen3-32B, first 50 test problems, temperature 0, `/no_think`:
-**96% (48/50)** — at/above published reference levels for this model, i.e. no
-detectable quality loss from Tenstorrent's quantized serving. Both misses were
-classic GSM8K trap questions, not serving artifacts.
+**96% (48/50)**; too few to detect a quality change. No full-precision run of
+the same prompts was made for comparison. We read both misses as classic GSM8K
+trap questions; the answer rows are not published.
+
+Decode tok/s is (completion tokens - 1) / (time after the first chunk). The
+Console's first chunk can hold several tokens (gotcha 4 below), which would
+overstate its decode rate by an amount we did not measure.
 
 Notable: the VL model decodes ~3× slower than the same-size text model across
 all prompt lengths.
@@ -48,23 +54,27 @@ all prompt lengths.
 | 8 | 22 tok/s | 49.5 tok/s | 28 / 88 s | 18 |
 | 16 | 26 tok/s | 50.1 tok/s | 94 / 154 s | 31 |
 
-Reading: batching is free through 4 streams — aggregate scales linearly with
-zero per-stream penalty, so the hardware is far from saturated at this batch
-size. At 8+ streams the Console **rate limiter** (429s + client backoff), not
+Reading: aggregate scaled about linearly to 4 streams in one run (each level
+was run once, and per-stream decode moves by about 10% between levels). From
+outside we cannot tell whether the streams shared one device, so this says
+nothing firm about how loaded the hardware is. At 8+ streams the Console **rate limiter** (429s + client backoff), not
 the hardware, collapses throughput; the true batch ceiling is not observable
 through the public endpoint.
 
 **Roofline** (`probe.py roofline`): 32B params in BFP8 ≈ 34 GB of weights;
 p150x8 aggregate bandwidth 4,096 GB/s → theoretical single-stream decode
-ceiling ≈ 120 tok/s. Measured 46.3 → **~38% of roofline**, i.e. a ~2.6×
-kernel-level optimization headroom (some unavoidable: KV traffic, inter-chip
-communication).
+ceiling ≈ 120 tok/s. Measured 46.3 → **~38% of roofline**. That would mean
+about 2.6× headroom (some unavoidable: KV traffic, inter-chip communication),
+but it is an estimate from assumed hardware and a weight-read-bound model, not
+a measurement. The per-chip bandwidth figures in `ttprobe/concurrency.py` have
+no source cited.
 
 *Caveat: Console does not disclose which device config serves a model, and
 Qwen3-32B has four supported configs (t3k, p150x8, p300x2, galaxy). The 38%
 assumes p150x8; the same measurement is 68% on t3k, 77% on p300x2, and 17% on
 galaxy. Until the endpoint exposes its hardware, roofline efficiency through
-Console is an interval, not a number.*
+Console is an interval, not a number. The p300x2 and galaxy figures are not in
+the shipped device table, so `probe.py roofline` cannot reproduce them.*
 
 ## Head-to-head: TT Console vs a self-hosted RTX Pro 6000 (2026-08-11)
 
@@ -81,17 +91,20 @@ endpoint (hardware config undisclosed; p150x8 assumed for roofline).
 | Aggregate @ 4 streams | 180 tok/s | 156 tok/s |
 | Aggregate @ 32 streams | unmeasurable (rate limiter) | **1,153 tok/s** (per-stream still 36.9) |
 | GSM8K (n=50, temp 0) | 96% | 98% |
-| Roofline efficiency | 38% *(17–77% — hardware undisclosed)* | **76%** (known denominator) |
+| Roofline efficiency | 38% *(17–77% — hardware undisclosed)* | **76%** (no GPU entry in the shipped device table, so `probe.py roofline` cannot reproduce it) |
 
 Reading:
 
-- **TT wins single-stream latency-critical decode** (46 vs 40 tok/s) — its
-  assumed 2.3× aggregate-bandwidth advantage overcomes a ~2× software-efficiency
-  deficit, but only barely.
+- **TT measured higher on single-stream decode** (46 vs 40 tok/s), with a
+  caveat: the Console's first chunk can hold several tokens, which would
+  overstate its rate, so the two rates may not be like for like. The 2.3×
+  aggregate-bandwidth advantage and ~2× software-efficiency deficit are
+  estimates from the assumed p150x8 config.
 - **NVIDIA wins throughput and efficiency decisively**: one GPU sustained
   1,153 tok/s at 32 streams with per-stream decode nearly unchanged; vLLM ran
-  at ~76% of its bandwidth roofline vs TT's ~38% (if p150x8).
-- **Quality is equivalent** (96% vs 98% GSM8K, both misses = trap questions;
+  at ~76% of its bandwidth roofline vs TT's ~38% (if p150x8; both are
+  estimates).
+- **Quality looks similar** (96% vs 98% GSM8K, both misses = trap questions;
   n=50, not significant).
 - Fairness caveats, both directions: TT is a managed multi-tenant(?) cloud
   endpoint we can't tune, its rate limiter hides the hardware's real batch
@@ -114,9 +127,10 @@ python3 probe.py summary
 python3 probe.py compat --model Qwen/Qwen3-14B
 ```
 
-`compat` answers "will this Hugging Face model run on Tenstorrent?" from
-tt-inference-server's live model-support matrix: **SUPPORTED** (exact match, with
-device configs), **LIKELY** (same architecture as a supported model), or
+`compat` answers "will this Hugging Face model run on Tenstorrent?":
+**SUPPORTED** (exact match in tt-inference-server's live model-support matrix,
+with device configs), **LIKELY** (same architecture as a supported model, from
+a fixed table in `ttprobe/compat.py` that can go stale), or
 **UNKNOWN** (expect real bring-up work — bounty territory).
 
 ## Endpoint gotchas this client handles (measured on TT Console, Aug 2026)
@@ -143,4 +157,4 @@ device configs), **LIKELY** (same architecture as a supported model), or
 - `ttprobe/compat.py` — HF model → TT compatibility verdict (live support matrix + HF config)
 - `ttprobe/gsm8k.py` — GSM8K accuracy eval (fetches test split via the HF
   datasets-server API; cached locally)
-- `results/` — JSONL rows + caches (gitignored except summaries you choose to commit)
+- `results/` — JSONL rows + caches (gitignored except summaries you choose to commit; none are committed here)
